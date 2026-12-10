@@ -34,7 +34,7 @@ In Xcode: **File → Add Package Dependencies → Add Local** and pick this fold
 Or add the repository:
 
 ```swift
-.package(url: "https://github.com/wtydev/umami-swift-sdk.git", from: "0.1.0")
+.package(url: "https://github.com/wtydev/umamikit.git", from: "0.1.0")
 ```
 
 The package ships `PrivacyInfo.xcprivacy`, which Xcode merges into your app's

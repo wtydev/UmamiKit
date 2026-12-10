@@ -2,15 +2,19 @@
   <img src="Assets/icon-256.png" width="120" alt="UmamiKit icon">
 </p>
 
-# UmamiKit
+<h1 align="center">UmamiKit</h1>
 
-[![CI](https://github.com/wtydev/UmamiKit/actions/workflows/ci.yml/badge.svg)](https://github.com/wtydev/UmamiKit/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/wtydev/UmamiKit?sort=semver)](https://github.com/wtydev/UmamiKit/releases)
-[![Swift](https://img.shields.io/badge/Swift-6.0-orange)](https://swift.org)
-[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+<p align="center">
+  <i>Minimal, privacy-first product analytics for Apple platforms: no cookies, no advertising IDs,
+  backed by Umami, self-hosted or <a href="https://docs.umami.is/docs/cloud">in the cloud</a>.</i>
+</p>
 
-Minimal, privacy-first product analytics for Apple platforms, backed by Umami,
-self-hosted or [Umami Cloud](https://docs.umami.is/docs/cloud).
+<p align="center">
+  <a href="https://github.com/wtydev/UmamiKit/releases"><img src="https://img.shields.io/github/v/release/wtydev/UmamiKit?sort=semver" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License"></a>
+  <a href="https://github.com/wtydev/UmamiKit/actions/workflows/ci.yml"><img src="https://github.com/wtydev/UmamiKit/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://swift.org"><img src="https://img.shields.io/badge/Swift-6.0-orange" alt="Swift 6.0"></a>
+</p>
 
 UmamiKit sends product events from iOS, macOS, tvOS, watchOS and visionOS apps to
 Umami v2 or v3. It is tracker-only: no admin API, no dashboard, no accounts, no

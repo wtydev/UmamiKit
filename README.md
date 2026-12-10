@@ -1,9 +1,16 @@
+<p align="center">
+  <img src="Assets/icon-256.png" width="120" alt="UmamiKit icon">
+</p>
+
 # UmamiKit
 
 [![CI](https://github.com/wtydev/UmamiKit/actions/workflows/ci.yml/badge.svg)](https://github.com/wtydev/UmamiKit/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/wtydev/UmamiKit?sort=semver)](https://github.com/wtydev/UmamiKit/releases)
+[![Swift](https://img.shields.io/badge/Swift-6.0-orange)](https://swift.org)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Minimal, privacy-first product analytics for Apple platforms, backed by your own
-[self-hosted Umami](https://umami.is) instance.
+Minimal, privacy-first product analytics for Apple platforms, backed by Umami,
+self-hosted or [Umami Cloud](https://umami.is/cloud).
 
 UmamiKit sends product events from iOS, macOS, tvOS, watchOS and visionOS apps to
 Umami v2 or v3. It is tracker-only: no admin API, no dashboard, no accounts, no
@@ -27,7 +34,7 @@ advertising identifiers, no cookies, and no disk cache. Zero dependencies, Swift
 
 - Swift 6.0 or later.
 - iOS 16, macOS 13, tvOS 16, watchOS 9, or visionOS 1.
-- A Umami instance you control, v2 or v3.
+- Umami v2 or v3: self-hosted, or Umami Cloud.
 
 ## Install
 
@@ -36,7 +43,7 @@ In Xcode: **File → Add Package Dependencies → Add Local** and pick this fold
 Or add the repository:
 
 ```swift
-.package(url: "https://github.com/wtydev/UmamiKit.git", from: "0.1.0")
+.package(url: "https://github.com/wtydev/UmamiKit.git", from: "0.2.0")
 ```
 
 The package ships `PrivacyInfo.xcprivacy`, which Xcode merges into your app's
@@ -61,6 +68,11 @@ Add four keys to `Info.plist`:
 | `UmamiDebugWebsiteID` | in Debug | Without it, Debug builds send nothing, which is the point. |
 | `UmamiHostname` | no | How the app appears in Umami. Defaults to the bundle identifier. |
 | `UmamiAnonymousIDEnabled` | no | Set `false` to send no identifier at all. |
+
+For **Umami Cloud**, set `UmamiEndpointURL` to `https://cloud.umami.is` and use
+the website UUID from the Cloud dashboard. Cloud does not expose `/api/batch`,
+so the client detects that on the first send and switches to `/api/send` for the
+rest of the session. Nothing else changes.
 
 Then:
 
@@ -133,8 +145,14 @@ One `POST {endpoint}/api/batch` with an array of envelopes:
 
 - Events queue in memory and flush every 5 seconds, when `maxBatchSize` is
   reached, or on `flush()`.
-- A `4xx` drops the batch, because Umami rejected the payload itself. `5xx`,
-  timeouts and offline keep it for the next attempt.
+- Posts to `/api/batch` when the instance has it. A non-collector reply (an HTML
+  page with a 200, like Cloud's app shell) or a `404` switches the client to
+  `/api/send`, one envelope per request, for the rest of the session.
+- A `4xx` drops the batch, because Umami rejected the payload itself, except
+  `408`, `425` and `429`, which are retried. `5xx`, timeouts and offline keep the
+  batch for the next attempt.
+- Responses are validated as JSON, so a proxy login page or a wrong path can no
+  longer look like a successful upload.
 - The queue is bounded (`maxQueueSize`, default 200) and drops the oldest events
   when it overflows.
 - Nothing is persisted. If the app is killed before a flush, those events are
@@ -225,6 +243,8 @@ ssh analytics 'bash /root/deploy/bootstrap.sh'
   **Analytics**, **Not linked to you**, **Not used for tracking**.
 - The identifier is an app-generated UUID. Filing it under **Device ID** instead
   is also defensible; the important part is Identifiers, not linked, not tracking.
+- **With Umami Cloud**, events go to Umami's infrastructure rather than yours.
+  The payload and the answers above are identical.
 
 ## Limitations
 
@@ -241,8 +261,8 @@ swift build
 swift test
 ```
 
-23 tests cover the wire format, the allowlist and value heuristics, batching,
-queue bounds, retry versus drop, concurrent flushes, the anonymous identifier,
+25 tests cover the wire format, the allowlist and value heuristics, batching,
+queue bounds, retry versus drop, the Cloud fallback, the anonymous identifier,
 session token reuse, and debug/release isolation.
 
 ## License

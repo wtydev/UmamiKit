@@ -126,6 +126,10 @@ public final class UmamiClient: Sendable {
         return core.pendingCount
     }
 
+    var hasPendingWork: Bool {
+        core?.hasPendingWork ?? false
+    }
+
     #if canImport(UIKit) && !os(watchOS)
     /// Flushes pending events when the app goes to the background, inside a
     /// background task so the upload can finish after the app is suspended.
@@ -147,12 +151,16 @@ public final class UmamiClient: Sendable {
 
     @MainActor
     private func flushInBackgroundTask() {
+        guard let core, core.hasPendingWork else { return }
+
         let application = UIApplication.shared
         var identifier = UIBackgroundTaskIdentifier.invalid
 
         identifier = application.beginBackgroundTask(withName: "UmamiKit.flush") {
-            application.endBackgroundTask(identifier)
-            identifier = .invalid
+            if identifier != .invalid {
+                application.endBackgroundTask(identifier)
+                identifier = .invalid
+            }
         }
 
         Task { @MainActor [weak self] in

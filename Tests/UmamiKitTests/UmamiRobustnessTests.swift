@@ -266,4 +266,54 @@ struct DiagnosticsTests {
     func genericDefaults() {
         #expect(!UmamiDefaults.allowedPropertyKeys.contains("reminderOn"))
     }
+
+    @Test("hasPendingWork stays true while an upload is in flight")
+    func hasPendingWorkWhileDraining() async throws {
+        actor GateTransport: UmamiTransport {
+            private var startedContinuation: CheckedContinuation<Void, Never>?
+            private var releaseContinuation: CheckedContinuation<Void, Never>?
+            private var hasStarted = false
+
+            func send(_ request: UmamiRequest) async throws -> UmamiResponse {
+                hasStarted = true
+                startedContinuation?.resume()
+                startedContinuation = nil
+                await withCheckedContinuation { continuation in
+                    releaseContinuation = continuation
+                }
+                return UmamiResponse(isCollectionReply: true)
+            }
+
+            func waitUntilStarted() async {
+                if hasStarted { return }
+                await withCheckedContinuation { continuation in
+                    startedContinuation = continuation
+                }
+            }
+
+            func release() {
+                releaseContinuation?.resume()
+                releaseContinuation = nil
+            }
+        }
+
+        let transport = GateTransport()
+        let client = UmamiClient(configuration: makeConfiguration(), transport: transport)
+        #expect(!client.hasPendingWork)
+
+        client.track("feature_used", url: "/home")
+        #expect(client.hasPendingWork)
+
+        let flushTask = Task { await client.flush() }
+        await transport.waitUntilStarted()
+
+        // The batch has already been dequeued (`pendingEventCount == 0`), but the upload is still running.
+        #expect(await client.pendingEventCount() == 0)
+        #expect(client.hasPendingWork)
+
+        await transport.release()
+        await flushTask.value
+
+        #expect(!client.hasPendingWork)
+    }
 }

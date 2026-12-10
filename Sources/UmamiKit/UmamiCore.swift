@@ -34,6 +34,10 @@ final class UmamiCore: @unchecked Sendable {
         self.transport = transport
     }
 
+    deinit {
+        flushTask?.cancel()
+    }
+
     func enqueue(_ envelope: UmamiEnvelope) {
         let flushNow = withLock { () -> Bool in
             queue.append(envelope)
@@ -69,6 +73,11 @@ final class UmamiCore: @unchecked Sendable {
 
     var pendingCount: Int {
         withLock { queue.count }
+    }
+
+    /// `true` while events are waiting in the queue or an upload is already in flight.
+    var hasPendingWork: Bool {
+        withLock { !queue.isEmpty || drainTask != nil }
     }
 
     private func scheduleFlush(after delay: Duration? = nil) {

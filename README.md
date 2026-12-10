@@ -59,7 +59,7 @@ In Xcode: **File → Add Package Dependencies** and enter `https://github.com/wt
 Or in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/wtydev/UmamiKit.git", from: "0.2.1")
+.package(url: "https://github.com/wtydev/UmamiKit.git", from: "0.2.2")
 ```
 
 The package ships a `PrivacyInfo.xcprivacy` that Xcode merges into your app's privacy report
@@ -185,12 +185,12 @@ because it makes the identifier more durable than the app itself.
 | --- | --- |
 | App Tracking Transparency | **Not required.** No IDFA, no cross-app or cross-site tracking. |
 | Product Interaction | Analytics, not linked to you, not used for tracking |
-| Identifiers → User ID | Analytics, not linked to you, not used for tracking |
+| Identifiers → Device ID | Analytics, not linked to you, not used for tracking |
 | Location → Coarse Location | Analytics, not linked to you, not used for tracking |
 
 Umami looks up the request's IP to country, region and city, so coarse location is collected even
 though the SDK never reads the device's location. Umami does not store the IP itself. The
-identifier is an app-generated UUID; filing it under **Device ID** is also defensible. With Umami
+identifier is an app-generated per-install UUID (not IDFA/IDFV). With Umami
 Cloud, events go to Umami's infrastructure instead of yours, with identical payloads and answers.
 
 ## 🔧 How it works
@@ -279,7 +279,7 @@ swift build
 swift test
 ```
 
-40 tests cover the wire format, the allowlist and value heuristics, batching, queue bounds, retry
+41 tests cover the wire format, the allowlist and value heuristics, batching, queue bounds, retry
 versus drop, the Cloud fallback, bot and non-collector replies, the HTTP transport (through a stub
 `URLProtocol`), the anonymous identifier, session token reuse, and debug/release isolation.
 

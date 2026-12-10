@@ -1,12 +1,14 @@
 # UmamiKit
 
+[![CI](https://github.com/wtydev/UmamiKit/actions/workflows/ci.yml/badge.svg)](https://github.com/wtydev/UmamiKit/actions/workflows/ci.yml)
+
 Minimal, privacy-first product analytics for Apple platforms, backed by your own
 [self-hosted Umami](https://umami.is) instance.
 
 UmamiKit sends product events from iOS, macOS, tvOS, watchOS and visionOS apps to
 Umami v2 or v3. It is tracker-only: no admin API, no dashboard, no accounts, no
 advertising identifiers, no cookies, and no disk cache. Zero dependencies, Swift
-6 strict concurrency, around 800 lines.
+6 strict concurrency, just under 1,000 lines of source.
 
 - **One `track()` call per moment.** Synchronous, never blocks a frame.
 - **Batched and quiet.** Events flush every 5 seconds, when a batch fills, or when
@@ -246,3 +248,5 @@ session token reuse, and debug/release isolation.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+UmamiKit is an independent project, not affiliated with Umami Software.

@@ -1,0 +1,5 @@
+# Real secrets never leave the box or this machine.
+.env
+.env.*
+!.env.example
+rclone.conf

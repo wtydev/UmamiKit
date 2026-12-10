@@ -1,0 +1,52 @@
+# macOS
+.DS_Store
+.AppleDouble
+._*
+.Spotlight-V100
+.Trashes
+
+# Xcode
+DerivedData/
+build/
+*.xcuserstate
+xcuserdata/
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM
+*.dSYM.zip
+*.xcresult
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Packages/
+# A library has no resolved graph worth pinning; this package has no dependencies.
+Package.resolved
+
+# Test and coverage output
+*.coverage
+*.profraw
+*.profdata
+TestResults/
+
+# Secrets and local config
+.env
+.env.*
+!.env.example
+deploy/.env
+*.p12
+*.cer
+*.mobileprovision
+*.pem
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*~
+
+# Logs
+*.log

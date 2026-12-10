@@ -1,0 +1,248 @@
+# UmamiKit
+
+Minimal, privacy-first product analytics for Apple platforms, backed by your own
+[self-hosted Umami](https://umami.is) instance.
+
+UmamiKit sends product events from iOS, macOS, tvOS, watchOS and visionOS apps to
+Umami v2 or v3. It is tracker-only: no admin API, no dashboard, no accounts, no
+advertising identifiers, no cookies, and no disk cache. Zero dependencies, Swift
+6 strict concurrency, around 800 lines.
+
+- **One `track()` call per moment.** Synchronous, never blocks a frame.
+- **Batched and quiet.** Events flush every 5 seconds, when a batch fills, or when
+  the app goes to the background.
+- **Pseudonymous by default.** One random UUID per install keeps sessions and
+  funnels coherent without touching IDFA, IDFV, or anything about the device.
+- **Nothing sensitive can leak by accident.** Unknown property keys are dropped,
+  long strings and contact-detail shapes are dropped, and only an allowlist is
+  forwarded.
+- **Debug can never pollute production.** Debug builds read only the debug
+  website ID; release builds read only the production one.
+- **Unconfigured builds are silent no-ops.** Call sites never need an
+  `if analyticsEnabled` branch.
+
+## Requirements
+
+- Swift 6.0 or later.
+- iOS 16, macOS 13, tvOS 16, watchOS 9, or visionOS 1.
+- A Umami instance you control, v2 or v3.
+
+## Install
+
+In Xcode: **File → Add Package Dependencies → Add Local** and pick this folder.
+
+Or add the repository:
+
+```swift
+.package(url: "https://github.com/wtydev/umami-swift-sdk.git", from: "0.1.0")
+```
+
+The package ships `PrivacyInfo.xcprivacy`, which Xcode merges into your app's
+privacy report. It declares Product Interaction and a non-linked User ID, both
+for analytics and neither for tracking.
+
+## Quick start
+
+Add four keys to `Info.plist`:
+
+```xml
+<key>UmamiEndpointURL</key>       <string>https://metrics.example.com</string>
+<key>UmamiWebsiteID</key>         <string>00000000-0000-0000-0000-000000000000</string>
+<key>UmamiDebugWebsiteID</key>    <string>11111111-1111-1111-1111-111111111111</string>
+<key>UmamiHostname</key>          <string>myapp.example.com</string>
+```
+
+| Key | Required | Notes |
+| --- | --- | --- |
+| `UmamiEndpointURL` | yes | HTTPS. Plain HTTP is accepted only in Debug, only for localhost. |
+| `UmamiWebsiteID` | yes | The production website UUID from Umami. |
+| `UmamiDebugWebsiteID` | in Debug | Without it, Debug builds send nothing, which is the point. |
+| `UmamiHostname` | no | How the app appears in Umami. Defaults to the bundle identifier. |
+| `UmamiAnonymousIDEnabled` | no | Set `false` to send no identifier at all. |
+
+Then:
+
+```swift
+import UmamiKit
+
+// Once, during app startup.
+UmamiClient.shared.startBackgroundFlushObserver()
+
+// Anywhere, any thread, no await.
+UmamiClient.shared.track(.onboardingStarted, url: "/onboarding")
+UmamiClient.shared.track(.onboardingCompleted, url: "/onboarding")
+
+UmamiClient.shared.trackPaywallStep(.paywallViewed, properties: ["source": "onboarding"])
+UmamiClient.shared.trackPaywallStep(.paywallPlanSelected, properties: [
+    "plan": "yearly",
+    "hasTrial": true,
+])
+UmamiClient.shared.trackPaywallStep(.purchaseCompleted, properties: [
+    "plan": "yearly",
+    "product": "pro.yearly",
+])
+
+UmamiClient.shared.track("feature_used", url: "/gifts", properties: [
+    "feature": "gift_vault",
+    "count": 3,
+])
+```
+
+`track` returns `false` when the event was rejected (bad name or URL) or
+analytics is unconfigured. It is `@discardableResult`, so most call sites ignore
+it.
+
+On platforms without UIKit, flush when the app backgrounds:
+
+```swift
+.onChange(of: scenePhase) { _, phase in
+    if phase == .background {
+        Task { await UmamiClient.shared.flush() }
+    }
+}
+```
+
+## What it sends
+
+One `POST {endpoint}/api/batch` with an array of envelopes:
+
+```json
+[
+  {
+    "type": "event",
+    "payload": {
+      "website": "00000000-0000-0000-0000-000000000000",
+      "hostname": "myapp.example.com",
+      "url": "/paywall",
+      "title": "Paywall",
+      "name": "paywall_viewed",
+      "data": { "source": "onboarding", "hasTrial": true },
+      "language": "en-US",
+      "id": "6f1c2a5e-7d3b-4c48-9a21-0e5f8b7c1d42"
+    }
+  }
+]
+```
+
+`name` makes it a custom event. `url` is the virtual in-app screen, so Umami's
+**Pages**, **Events** and **Funnels** reports work with no extra server work.
+
+## How it behaves
+
+- Events queue in memory and flush every 5 seconds, when `maxBatchSize` is
+  reached, or on `flush()`.
+- A `4xx` drops the batch, because Umami rejected the payload itself. `5xx`,
+  timeouts and offline keep it for the next attempt.
+- The queue is bounded (`maxQueueSize`, default 200) and drops the oldest events
+  when it overflows.
+- Nothing is persisted. If the app is killed before a flush, those events are
+  lost, which is the trade for never creating a data store on disk.
+- Umami's `x-umami-cache` session token is captured from the reply and held in
+  memory for the run of the app, so a network change mid-funnel does not split
+  the session.
+
+## Anonymous identifier
+
+On first use the SDK creates one random UUID per install and stores it in
+`UserDefaults` under `UmamiKit.anonymousID`. It is sent as `id`, which Umami
+stores as `distinctId` and uses to group an install's events. Without it, Umami
+falls back to IP plus user agent, so every phone behind the same carrier NAT
+collapses into a single session and funnel numbers stop meaning anything.
+
+- Not the advertising identifier, not the vendor identifier, not derived from
+  hardware.
+- Uninstalling clears it, so a reinstall looks like a new install.
+- Never shared between apps, never used across websites.
+- Disable with `identifierPolicy: .none` or `UmamiAnonymousIDEnabled = false`.
+
+A Keychain-backed `UmamiIdentifierStore` makes it survive reinstalls. That is a
+deliberate choice, not the default, because it makes the identifier more durable
+than the app itself.
+
+## Property rules
+
+Only these keys are forwarded by default:
+
+```
+source step plan product trialDays hasTrial reminderOn screen feature status
+success count index entryPoint category duration isFirstRun
+```
+
+Values may be strings, integers, doubles or booleans. Strings over 64 characters
+are dropped rather than truncated (truncating a note still leaks the start of
+it). Values containing `@`, a newline, or seven or more digits are dropped as
+likely contact details or identifiers.
+
+Add app-specific keys with a custom configuration:
+
+```swift
+let configuration = UmamiConfiguration(
+    endpoint: URL(string: "https://metrics.example.com")!,
+    websiteID: "00000000-0000-0000-0000-000000000000",
+    hostname: "myapp.example.com",
+    allowedPropertyKeys: UmamiDefaults.allowedPropertyKeys.union(["giftStage"])
+)!
+
+let analytics = UmamiClient(configuration: configuration)
+analytics.track("gift_status_changed", url: "/gifts", properties: ["giftStage": "wrapped"])
+```
+
+## Standard events
+
+`UmamiEventName` keeps every app reporting the same funnel:
+
+```
+onboarding_started, onboarding_step_completed, onboarding_completed,
+paywall_viewed, paywall_plan_selected, paywall_purchase_tapped, paywall_dismissed,
+trial_started, purchase_completed, purchase_cancelled, purchase_failed,
+restore_completed, feature_used
+```
+
+Create the funnel in Umami with:
+
+```
+onboarding_started → onboarding_completed → paywall_viewed → trial_started → purchase_completed
+```
+
+## Self-hosting
+
+Any box with Docker works. See [deploy/README.md](deploy/README.md) for a
+compose file, Caddy TLS, a hardened bootstrap script, nightly `pg_dump`, provider
+comparison, and restore steps.
+
+```bash
+scp -r deploy analytics:/root/
+ssh analytics 'bash /root/deploy/bootstrap.sh'
+```
+
+## App Store privacy
+
+- **App Tracking Transparency: not required.** No IDFA, no cross-app or
+  cross-site tracking, no data broker.
+- **App Privacy:** *Product Interaction* and *Identifiers → User ID*, each
+  **Analytics**, **Not linked to you**, **Not used for tracking**.
+- The identifier is an app-generated UUID. Filing it under **Device ID** instead
+  is also defensible; the important part is Identifiers, not linked, not tracking.
+
+## Limitations
+
+- Tracker only. No stats queries, report generation, or website management.
+- No offline replay, by design.
+- WatchOS has no background observer; call `flush()` yourself.
+- Session identity still includes IP and user agent on Umami's side, so a device
+  that changes network starts a new session, though it keeps its `distinctId`.
+
+## Development
+
+```bash
+swift build
+swift test
+```
+
+23 tests cover the wire format, the allowlist and value heuristics, batching,
+queue bounds, retry versus drop, concurrent flushes, the anonymous identifier,
+session token reuse, and debug/release isolation.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

@@ -1,0 +1,5 @@
+# Replace with your own hostname. Caddy fetches and renews TLS automatically.
+metrics.example.com {
+	encode zstd gzip
+	reverse_proxy umami:3000
+}

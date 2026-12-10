@@ -11,9 +11,9 @@
 
 <p align="center">
   <a href="https://github.com/wtydev/UmamiKit/releases"><img src="https://img.shields.io/github/v/release/wtydev/UmamiKit?sort=semver" alt="Release"></a>
+  <a href="https://github.com/wtydev/UmamiKit/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/wtydev/UmamiKit/ci.yml?branch=main&label=build" alt="Build"></a>
+  <a href="https://swift.org"><img src="https://img.shields.io/badge/swift-6.0-orange" alt="Swift 6.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License"></a>
-  <a href="https://github.com/wtydev/UmamiKit/actions/workflows/ci.yml"><img src="https://github.com/wtydev/UmamiKit/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://swift.org"><img src="https://img.shields.io/badge/Swift-6.0-orange" alt="Swift 6.0"></a>
 </p>
 
 UmamiKit sends product events from iOS, macOS, tvOS, watchOS and visionOS apps to

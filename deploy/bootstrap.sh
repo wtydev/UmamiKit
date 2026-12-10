@@ -57,6 +57,7 @@ systemctl reload sshd 2>/dev/null || systemctl reload ssh
 
 echo "==> Directories"
 mkdir -p /srv/umami /srv/backups /var/log/umami
+chmod 700 /srv/backups
 
 echo "==> Nightly database dump (local, 14 days)"
 if [[ ! -x /srv/umami/backup.sh ]]; then

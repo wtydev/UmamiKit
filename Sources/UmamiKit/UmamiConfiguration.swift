@@ -1,6 +1,6 @@
 import Foundation
 
-/// Everything the SDK needs to talk to one self-hosted Umami instance.
+/// Everything the SDK needs to talk to one Umami instance, self-hosted or Umami Cloud.
 ///
 /// Configuration is read once at launch from `Info.plist`, so no app code has
 /// to hard-code a host, a website ID or a privacy decision.
@@ -16,6 +16,10 @@ public struct UmamiConfiguration: Sendable {
     public let maxQueueSize: Int
     public let language: String?
     public let userAgent: String
+    /// Receives human-readable notes about rejected events, dropped properties
+    /// and server-side failures. `fromBundle` wires this to `print` in Debug
+    /// builds and leaves it `nil` in Release.
+    public let diagnosticHandler: (@Sendable (String) -> Void)?
 
     /// `true` in Debug builds, `false` in Release builds.
     public static var buildIsDebug: Bool {
@@ -42,13 +46,16 @@ public struct UmamiConfiguration: Sendable {
         maxBatchSize: Int = 20,
         maxQueueSize: Int = 200,
         language: String? = Locale.preferredLanguages.first,
-        userAgent: String = UmamiConfiguration.defaultUserAgent()
+        userAgent: String = UmamiConfiguration.defaultUserAgent(),
+        diagnosticHandler: (@Sendable (String) -> Void)? = nil
     ) {
         guard Self.isValidEndpoint(endpoint, isDebug: isDebug) else { return nil }
         guard UUID(uuidString: websiteID) != nil else { return nil }
 
         let trimmedHost = hostname.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedHost.isEmpty, !trimmedHost.contains("/"), !trimmedHost.contains(" ") else {
+        guard !trimmedHost.isEmpty, !trimmedHost.contains("/"), !trimmedHost.contains(" "),
+              trimmedHost.count <= UmamiDefaults.maxHostnameLength
+        else {
             return nil
         }
 
@@ -63,10 +70,13 @@ public struct UmamiConfiguration: Sendable {
         self.maxQueueSize = max(maxQueueSize, 1)
         self.language = language
         self.userAgent = userAgent
+        self.diagnosticHandler = diagnosticHandler
     }
 
     /// Reads `UmamiEndpointURL`, `UmamiWebsiteID`, `UmamiDebugWebsiteID` and
-    /// the optional `UmamiHostname` from a bundle's `Info.plist`.
+    /// the optional `UmamiHostname`, `UmamiAnonymousIDEnabled` and
+    /// `UmamiAdditionalPropertyKeys` (an array of strings added to the default
+    /// allowlist) from a bundle's `Info.plist`.
     ///
     /// Debug builds only ever use `UmamiDebugWebsiteID`, so simulator runs and
     /// TestFlight-style local builds can never pollute production dashboards.
@@ -101,13 +111,23 @@ public struct UmamiConfiguration: Sendable {
             return nil
         }
 
+        let extraKeys = (info["UmamiAdditionalPropertyKeys"] as? [String]) ?? []
+        let handler: (@Sendable (String) -> Void)? = isDebug ? Self.printDiagnostic : nil
+
         return UmamiConfiguration(
             endpoint: endpoint,
             websiteID: websiteID,
             hostname: hostname,
             isDebug: isDebug,
-            identifierPolicy: info["UmamiAnonymousIDEnabled"] as? Bool == false ? .none : .persistent
+            allowedPropertyKeys: UmamiDefaults.allowedPropertyKeys.union(extraKeys),
+            identifierPolicy: info["UmamiAnonymousIDEnabled"] as? Bool == false ? .none : .persistent,
+            diagnosticHandler: handler
         )
+    }
+
+    @Sendable
+    private static func printDiagnostic(_ message: String) {
+        print("[UmamiKit] \(message)")
     }
 
     static func isValidEndpoint(_ endpoint: URL, isDebug: Bool) -> Bool {
@@ -162,6 +182,8 @@ public struct UmamiConfiguration: Sendable {
         return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
         #elseif os(watchOS)
         return "Mozilla/5.0 (Apple Watch; CPU WatchOS \(osVersion.majorVersion)_\(osVersion.minorVersion) like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+        #elseif os(tvOS)
+        return "Mozilla/5.0 (AppleTV; CPU OS \(osVersion.majorVersion)_\(osVersion.minorVersion) like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
         #elseif os(visionOS)
         return "Mozilla/5.0 (Vision; CPU iPhone OS \(osVersion.majorVersion)_\(osVersion.minorVersion) like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
         #else

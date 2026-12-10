@@ -2,9 +2,9 @@ import Foundation
 
 /// One item in the JSON array sent to Umami's `/api/batch` endpoint.
 ///
-/// The shape mirrors Umami v2/v3 collection payloads exactly. Events are sent
-/// through the batch endpoint even when only one is queued, so the SDK has a
-/// single code path and a single request format.
+/// The shape mirrors Umami v2/v3 collection payloads exactly. The same envelope
+/// is posted as an array to `/api/batch`, or alone to `/api/send` where the
+/// batch endpoint does not exist (Umami Cloud).
 public struct UmamiEnvelope: Encodable, Sendable, Hashable {
     public let type: String
     public let payload: UmamiPayload
@@ -70,17 +70,29 @@ public struct UmamiRequest: Sendable {
 
 /// What the transport got back.
 ///
-/// Only two things matter: the session cache token, and whether the endpoint
-/// actually answered like a Umami collector. A 200 that is an HTML page (a
-/// login screen, a proxy, or Umami Cloud's app shell on an unknown path) is not
-/// a successful collection and must not swallow events.
+/// What matters: the session cache token, and whether the endpoint actually
+/// answered like a Umami collector. A 200 that is an HTML page (a login screen,
+/// a proxy, or Umami Cloud's app shell on an unknown path) is not a successful
+/// collection and must not swallow events.
 public struct UmamiResponse: Sendable {
     public let cacheToken: String?
     public let isCollectionReply: Bool
+    /// Umami answered `{"beep":"boop"}`: it classified the request as a bot and
+    /// discarded it. Retrying the same bytes cannot help.
+    public let isBotReply: Bool
+    /// Events inside a batch that Umami rejected individually.
+    public let rejectedCount: Int
 
-    public init(cacheToken: String? = nil, isCollectionReply: Bool = true) {
+    public init(
+        cacheToken: String? = nil,
+        isCollectionReply: Bool = true,
+        isBotReply: Bool = false,
+        rejectedCount: Int = 0
+    ) {
         self.cacheToken = cacheToken
         self.isCollectionReply = isCollectionReply
+        self.isBotReply = isBotReply
+        self.rejectedCount = rejectedCount
     }
 }
 

@@ -8,9 +8,9 @@ public protocol UmamiTransport: Sendable {
 
 /// Default transport: ephemeral `URLSession`, no cookies, no disk cache.
 ///
-/// Nothing the SDK sends is ever stored on the device, and nothing from a
-/// previous request is reused, so there is no cross-launch identifier of any
-/// kind.
+/// The transport stores nothing on the device and reuses nothing from a
+/// previous request. The only cross-launch identifier is the optional
+/// anonymous install ID that `UmamiClient` attaches to the payload itself.
 public struct UmamiHTTPTransport: UmamiTransport {
     private let session: URLSession
 
@@ -56,14 +56,27 @@ public struct UmamiHTTPTransport: UmamiTransport {
             throw UmamiTransportError.http(status: http.statusCode)
         }
 
-        // Umami always answers collection with a JSON object: `{cache, ...}` for
-        // /api/send and `{size, processed, cache}` for /api/batch. Anything else
-        // is a page, not a collector.
-        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        return Self.parse(data)
+    }
+
+    /// Umami answers `/api/send` with `{cache, sessionId, visitId}` and
+    /// `/api/batch` with `{size, processed, errors, details, cache}`, and older
+    /// self-hosted versions use other small JSON objects. A bot verdict is
+    /// `{"beep":"boop"}`. Any other JSON object is a collector; a non-JSON body
+    /// (an HTML page, a proxy login) is not.
+    static func parse(_ data: Data) -> UmamiResponse {
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return UmamiResponse(isCollectionReply: false)
+        }
+
+        if object["beep"] != nil {
+            return UmamiResponse(isCollectionReply: true, isBotReply: true)
+        }
 
         return UmamiResponse(
-            cacheToken: object?["cache"] as? String,
-            isCollectionReply: object != nil
+            cacheToken: object["cache"] as? String,
+            isCollectionReply: true,
+            rejectedCount: object["errors"] as? Int ?? 0
         )
     }
 }

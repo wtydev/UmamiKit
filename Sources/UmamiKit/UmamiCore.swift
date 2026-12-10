@@ -27,6 +27,7 @@ final class UmamiCore: @unchecked Sendable {
     private var drainTask: Task<Bool, Never>?
     private var cacheToken: String?
     private var collectionMode: CollectionMode = .batch
+    private var failureCount = 0
 
     init(configuration: UmamiConfiguration, transport: any UmamiTransport) {
         self.configuration = configuration
@@ -70,11 +71,11 @@ final class UmamiCore: @unchecked Sendable {
         withLock { queue.count }
     }
 
-    private func scheduleFlush() {
+    private func scheduleFlush(after delay: Duration? = nil) {
         withLock {
             guard flushTask == nil else { return }
 
-            let interval = configuration.flushInterval
+            let interval = delay ?? configuration.flushInterval
             flushTask = Task { [weak self] in
                 try? await Task.sleep(for: interval)
                 guard !Task.isCancelled, let self else { return }
@@ -91,6 +92,10 @@ final class UmamiCore: @unchecked Sendable {
         // One drain at a time. A caller that arrives mid-drain waits for it
         // rather than returning early, so `await flush()` really means the
         // queue was attempted.
+        //
+        // The drain clears its own handle in the same critical section that
+        // observes an empty queue (see `takeBatchOrFinish`), so a caller can
+        // never join a drain that has already decided to stop.
         let task: Task<Bool, Never> = withLock {
             if let drainTask { return drainTask }
 
@@ -100,19 +105,14 @@ final class UmamiCore: @unchecked Sendable {
         }
 
         _ = await task.value
-
-        withLock { drainTask = nil }
     }
 
     /// - Returns: `true` when the queue reaches empty, `false` when a transient
-    ///   failure stopped the drain and the remaining events should be retried
-    ///   later.
+    ///   failure stopped the drain and the remaining events were scheduled for
+    ///   a retry.
     private func drainBody() async -> Bool {
         while true {
-            let mode = withLock { collectionMode }
-            let batch = takeBatch()
-
-            guard !batch.isEmpty else { return true }
+            guard let (batch, mode) = takeBatchOrFinish() else { return true }
 
             guard let request = makeRequest(for: batch, mode: mode) else {
                 // Encoding failure means this batch can never succeed.
@@ -126,22 +126,38 @@ final class UmamiCore: @unchecked Sendable {
                     withLock { cacheToken = token }
                 }
 
+                if response.isBotReply {
+                    // Umami's bot filter discarded the request. The same bytes
+                    // would be discarded again.
+                    report("Umami ignored \(batch.count) event(s) as bot traffic; check the user agent.")
+                    withLock { failureCount = 0 }
+                    continue
+                }
+
                 if response.isCollectionReply {
+                    if response.rejectedCount > 0 {
+                        report("Umami rejected \(response.rejectedCount) of \(batch.count) event(s) in the batch.")
+                    }
+                    withLock { failureCount = 0 }
                     continue
                 }
 
                 // A 2xx that is not a collector: an HTML app shell, a login
-                // page, a proxy. Replay what was taken through /api/send.
+                // page, a captive portal. In batch mode, replay through
+                // /api/send, which every Umami deployment has.
                 if mode == .batch {
+                    report("/api/batch did not answer like Umami; falling back to /api/send.")
                     withLock { collectionMode = .single }
                     restore(batch)
                     continue
                 }
 
-                // Already sending one at a time and the endpoint still does not
-                // answer like Umami. It is not a collector; drop instead of
-                // retrying forever.
-                continue
+                // Already one-at-a-time and still no collector. This may be a
+                // captive portal rather than a wrong endpoint, so keep the
+                // events and retry later instead of dropping or looping.
+                report("/api/send did not answer like Umami; will retry.")
+                restore(batch)
+                return finishAfterFailure()
             } catch {
                 let transportError = error as? UmamiTransportError
 
@@ -155,33 +171,59 @@ final class UmamiCore: @unchecked Sendable {
                     if (400..<500).contains(status), !Self.isRetryable(status) {
                         // Umami rejected the payload itself. Retrying the same
                         // bytes would be rejected identically.
+                        report("Umami rejected a request with HTTP \(status); dropped \(batch.count) event(s).")
                         continue
                     }
                 }
 
                 // Transient (offline, 5xx, timeout, rate limit): keep the batch
-                // for the next event or the next explicit flush.
+                // and retry with backoff.
                 restore(batch)
-                return false
+                return finishAfterFailure()
             }
         }
+    }
+
+    /// Ends the drain after a transient failure and schedules a retry, backing
+    /// off from `flushInterval` up to one minute.
+    private func finishAfterFailure() -> Bool {
+        let delay: Duration = withLock {
+            failureCount += 1
+            drainTask = nil
+            let exponent = min(failureCount - 1, 6)
+            return min(configuration.flushInterval * (1 << exponent), .seconds(60))
+        }
+
+        scheduleFlush(after: delay)
+        return false
+    }
+
+    /// Takes the next batch, or, when the queue is empty, clears the drain
+    /// handle in the same critical section so a concurrent enqueue or flush
+    /// starts a fresh drain instead of joining one that is finishing.
+    private func takeBatchOrFinish() -> ([UmamiEnvelope], CollectionMode)? {
+        withLock {
+            let limit = collectionMode == .single ? 1 : configuration.maxBatchSize
+            let count = min(limit, queue.count)
+
+            guard count > 0 else {
+                drainTask = nil
+                return nil
+            }
+
+            let batch = Array(queue.prefix(count))
+            queue.removeFirst(count)
+            return (batch, collectionMode)
+        }
+    }
+
+    private func report(_ message: String) {
+        configuration.diagnosticHandler?(message)
     }
 
     private static func isRetryable(_ status: Int) -> Bool {
         // 408 timeout, 425 too early, 429 rate limited.
         status == 408 || status == 425 || status == 429
-    }
-
-    private func takeBatch() -> [UmamiEnvelope] {
-        withLock {
-            let limit = collectionMode == .single ? 1 : configuration.maxBatchSize
-            let count = min(limit, queue.count)
-            guard count > 0 else { return [] }
-
-            let batch = Array(queue.prefix(count))
-            queue.removeFirst(count)
-            return batch
-        }
     }
 
     private func restore(_ batch: [UmamiEnvelope]) {

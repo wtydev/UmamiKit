@@ -25,6 +25,10 @@ public final class UmamiClient: Sendable {
     private let core: UmamiCore?
     private let anonymousID: String?
 
+    #if canImport(UIKit) && !os(watchOS)
+    private let observerState = ObserverState()
+    #endif
+
     public init(
         configuration: UmamiConfiguration?,
         transport: any UmamiTransport = UmamiHTTPTransport(),
@@ -66,9 +70,17 @@ public final class UmamiClient: Sendable {
         properties: [String: UmamiValue] = [:]
     ) -> Bool {
         guard let configuration, let core else { return false }
-        guard let eventName = UmamiSanitizer.eventName(name),
-              let eventURL = UmamiSanitizer.url(url)
-        else {
+        guard let eventName = UmamiSanitizer.eventName(name) else {
+            configuration.diagnosticHandler?(
+                "Event name \"\(name)\" rejected: use 1-\(UmamiDefaults.maxEventNameLength) characters of letters, digits and _ . : -, not starting with a symbol."
+            )
+            return false
+        }
+
+        guard let eventURL = UmamiSanitizer.url(url) else {
+            configuration.diagnosticHandler?(
+                "URL \"\(url)\" rejected for \"\(name)\": use a path like /paywall or an absolute http(s) URL of at most \(UmamiDefaults.maxURLLength) characters."
+            )
             return false
         }
 
@@ -76,6 +88,11 @@ public final class UmamiClient: Sendable {
             properties,
             allowedKeys: configuration.allowedPropertyKeys
         )
+
+        if data.count != properties.count, let report = configuration.diagnosticHandler {
+            let dropped = properties.keys.filter { data[$0] == nil }.sorted()
+            report("Dropped properties on \"\(name)\": \(dropped.joined(separator: ", ")). Keys must be allowlisted and values short, non-sensitive scalars.")
+        }
 
         let payload = UmamiPayload(
             website: configuration.websiteID,
@@ -110,19 +127,64 @@ public final class UmamiClient: Sendable {
     }
 
     #if canImport(UIKit) && !os(watchOS)
-    /// Flushes pending events when the app goes to the background.
+    /// Flushes pending events when the app goes to the background, inside a
+    /// background task so the upload can finish after the app is suspended.
     ///
-    /// Call once during app startup. Without it, events queued in the last few
-    /// seconds before backgrounding may never be sent.
+    /// Call once during app startup. Calling it again is harmless.
     public func startBackgroundFlushObserver() {
-        NotificationCenter.default.addObserver(
-            forName: UIApplication.didEnterBackgroundNotification,
-            object: nil,
-            queue: nil
-        ) { [weak self] _ in
-            guard let self else { return }
-            Task { await self.flush() }
+        guard core != nil else { return }
+
+        observerState.installIfNeeded { [weak self] in
+            NotificationCenter.default.addObserver(
+                forName: UIApplication.didEnterBackgroundNotification,
+                object: nil,
+                queue: .main
+            ) { _ in
+                MainActor.assumeIsolated { self?.flushInBackgroundTask() }
+            }
+        }
+    }
+
+    @MainActor
+    private func flushInBackgroundTask() {
+        let application = UIApplication.shared
+        var identifier = UIBackgroundTaskIdentifier.invalid
+
+        identifier = application.beginBackgroundTask(withName: "UmamiKit.flush") {
+            application.endBackgroundTask(identifier)
+            identifier = .invalid
+        }
+
+        Task { @MainActor [weak self] in
+            await self?.flush()
+
+            if identifier != .invalid {
+                application.endBackgroundTask(identifier)
+                identifier = .invalid
+            }
         }
     }
     #endif
 }
+
+#if canImport(UIKit) && !os(watchOS)
+/// Holds the notification token so the observer is registered at most once.
+private final class ObserverState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var token: (any NSObjectProtocol)?
+
+    func installIfNeeded(_ register: () -> any NSObjectProtocol) {
+        lock.lock()
+        defer { lock.unlock() }
+
+        guard token == nil else { return }
+        token = register()
+    }
+
+    deinit {
+        if let token {
+            NotificationCenter.default.removeObserver(token)
+        }
+    }
+}
+#endif

@@ -5,7 +5,7 @@ public enum UmamiDefaults {
     /// Property keys the SDK will forward unless an app opts into more.
     ///
     /// Every key here is chosen to hold a category, a boolean or a number.
-    /// Nothing in this list can hold free text, a person, or a note.
+    /// Nothing in this list can hold free text or a person.
     public static let allowedPropertyKeys: Set<String> = [
         "source",
         "step",
@@ -13,7 +13,6 @@ public enum UmamiDefaults {
         "product",
         "trialDays",
         "hasTrial",
-        "reminderOn",
         "screen",
         "feature",
         "status",
@@ -26,19 +25,24 @@ public enum UmamiDefaults {
         "isFirstRun",
     ]
 
-    public static let maxEventNameLength = 64
-    public static let maxURLLength = 512
+    public static let maxEventNameLength = 50
+    public static let maxURLLength = 500
     public static let maxKeyLength = 40
     public static let maxStringLength = 64
     public static let maxPropertyCount = 20
     public static let maxTitleLength = 100
+    public static let maxHostnameLength = 100
 }
 
 /// Enforces the "no personal data leaves the device" rule.
 ///
 /// This is deliberately opinionated and lossy: an event with a suspicious
 /// property is still sent, minus that property. Analytics is never allowed to
-/// be the reason a user's name or note ends up on a server we own.
+/// be the reason free text typed by a user ends up on a server.
+///
+/// The length limits sit at or below Umami's own column limits (event name 50,
+/// URL 500, title 500, hostname 100) so nothing is silently truncated server
+/// side.
 enum UmamiSanitizer {
     /// Event names must be short and machine-readable so funnels stay stable.
     static func eventName(_ raw: String) -> String? {

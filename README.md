@@ -10,12 +10,12 @@
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 Minimal, privacy-first product analytics for Apple platforms, backed by Umami,
-self-hosted or [Umami Cloud](https://umami.is/cloud).
+self-hosted or [Umami Cloud](https://docs.umami.is/docs/cloud).
 
 UmamiKit sends product events from iOS, macOS, tvOS, watchOS and visionOS apps to
 Umami v2 or v3. It is tracker-only: no admin API, no dashboard, no accounts, no
 advertising identifiers, no cookies, and no disk cache. Zero dependencies, Swift
-6 strict concurrency, just under 1,000 lines of source.
+6 strict concurrency, about 1,200 lines of source.
 
 - **One `track()` call per moment.** Synchronous, never blocks a frame.
 - **Batched and quiet.** Events flush every 5 seconds, when a batch fills, or when
@@ -38,17 +38,19 @@ advertising identifiers, no cookies, and no disk cache. Zero dependencies, Swift
 
 ## Install
 
-In Xcode: **File → Add Package Dependencies → Add Local** and pick this folder.
+In Xcode: **File → Add Package Dependencies** and enter
+`https://github.com/wtydev/UmamiKit`.
 
-Or add the repository:
+Or in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/wtydev/UmamiKit.git", from: "0.2.0")
+.package(url: "https://github.com/wtydev/UmamiKit.git", from: "0.2.1")
 ```
 
 The package ships `PrivacyInfo.xcprivacy`, which Xcode merges into your app's
-privacy report. It declares Product Interaction and a non-linked User ID, both
-for analytics and neither for tracking.
+privacy report. It declares Product Interaction, Coarse Location and a
+non-linked User ID, all for analytics and none for tracking, plus the
+`UserDefaults` required-reason API (`CA92.1`) used to store the install ID.
 
 ## Quick start
 
@@ -68,11 +70,17 @@ Add four keys to `Info.plist`:
 | `UmamiDebugWebsiteID` | in Debug | Without it, Debug builds send nothing, which is the point. |
 | `UmamiHostname` | no | How the app appears in Umami. Defaults to the bundle identifier. |
 | `UmamiAnonymousIDEnabled` | no | Set `false` to send no identifier at all. |
+| `UmamiAdditionalPropertyKeys` | no | Array of strings added to the default property allowlist. |
 
 For **Umami Cloud**, set `UmamiEndpointURL` to `https://cloud.umami.is` and use
 the website UUID from the Cloud dashboard. Cloud does not expose `/api/batch`,
 so the client detects that on the first send and switches to `/api/send` for the
 rest of the session. Nothing else changes.
+
+In Debug builds, rejected events, dropped properties, bot verdicts and
+server-side batch failures are printed with a `[UmamiKit]` prefix. Release
+builds are silent. Supply your own `diagnosticHandler` on `UmamiConfiguration`
+to route them elsewhere.
 
 Then:
 
@@ -96,8 +104,8 @@ UmamiClient.shared.trackPaywallStep(.purchaseCompleted, properties: [
     "product": "pro.yearly",
 ])
 
-UmamiClient.shared.track("feature_used", url: "/gifts", properties: [
-    "feature": "gift_vault",
+UmamiClient.shared.track("feature_used", url: "/library", properties: [
+    "feature": "export",
     "count": 3,
 ])
 ```
@@ -106,7 +114,9 @@ UmamiClient.shared.track("feature_used", url: "/gifts", properties: [
 analytics is unconfigured. It is `@discardableResult`, so most call sites ignore
 it.
 
-On platforms without UIKit, flush when the app backgrounds:
+The observer flushes inside a background task when the app is backgrounded and
+is safe to call more than once. On platforms without UIKit (macOS, watchOS),
+flush yourself when the app backgrounds:
 
 ```swift
 .onChange(of: scenePhase) { _, phase in
@@ -118,7 +128,8 @@ On platforms without UIKit, flush when the app backgrounds:
 
 ## What it sends
 
-One `POST {endpoint}/api/batch` with an array of envelopes:
+One `POST {endpoint}/api/batch` with an array of envelopes (or, where batch is
+unavailable, one `POST {endpoint}/api/send` per envelope):
 
 ```json
 [
@@ -146,8 +157,14 @@ One `POST {endpoint}/api/batch` with an array of envelopes:
 - Events queue in memory and flush every 5 seconds, when `maxBatchSize` is
   reached, or on `flush()`.
 - Posts to `/api/batch` when the instance has it. A non-collector reply (an HTML
-  page with a 200, like Cloud's app shell) or a `404` switches the client to
-  `/api/send`, one envelope per request, for the rest of the session.
+  page with a 200, like Cloud's app shell) or a `404`/`405` switches the client
+  to `/api/send`, one envelope per request, for the rest of the session. If
+  `/api/send` also returns a non-collector page (a captive portal, say), the
+  events are kept and retried.
+- A failed upload is retried automatically with backoff (the flush interval,
+  doubling up to one minute), not only on the next event.
+- A `{"beep":"boop"}` reply means Umami classified the request as a bot and
+  discarded it; the batch is dropped and a diagnostic is logged in Debug.
 - A `4xx` drops the batch, because Umami rejected the payload itself, except
   `408`, `425` and `429`, which are retried. `5xx`, timeouts and offline keep the
   batch for the next attempt.
@@ -184,27 +201,29 @@ than the app itself.
 Only these keys are forwarded by default:
 
 ```
-source step plan product trialDays hasTrial reminderOn screen feature status
+source step plan product trialDays hasTrial screen feature status
 success count index entryPoint category duration isFirstRun
 ```
 
 Values may be strings, integers, doubles or booleans. Strings over 64 characters
-are dropped rather than truncated (truncating a note still leaks the start of
-it). Values containing `@`, a newline, or seven or more digits are dropped as
+are dropped rather than truncated (truncating free text still leaks its start).
+Event names are limited to 50 characters and URLs to 500, matching Umami's own
+column limits. Values containing `@`, a newline, or seven or more digits are dropped as
 likely contact details or identifiers.
 
-Add app-specific keys with a custom configuration:
+Add app-specific keys with the `UmamiAdditionalPropertyKeys` Info.plist array
+(used by `UmamiClient.shared`), or with a custom configuration:
 
 ```swift
 let configuration = UmamiConfiguration(
     endpoint: URL(string: "https://metrics.example.com")!,
     websiteID: "00000000-0000-0000-0000-000000000000",
     hostname: "myapp.example.com",
-    allowedPropertyKeys: UmamiDefaults.allowedPropertyKeys.union(["giftStage"])
+    allowedPropertyKeys: UmamiDefaults.allowedPropertyKeys.union(["tier"])
 )!
 
 let analytics = UmamiClient(configuration: configuration)
-analytics.track("gift_status_changed", url: "/gifts", properties: ["giftStage": "wrapped"])
+analytics.track("settings_changed", url: "/settings", properties: ["tier": "pro"])
 ```
 
 ## Standard events
@@ -239,8 +258,11 @@ ssh analytics 'bash /root/deploy/bootstrap.sh'
 
 - **App Tracking Transparency: not required.** No IDFA, no cross-app or
   cross-site tracking, no data broker.
-- **App Privacy:** *Product Interaction* and *Identifiers → User ID*, each
-  **Analytics**, **Not linked to you**, **Not used for tracking**.
+- **App Privacy:** *Product Interaction*, *Identifiers → User ID* and
+  *Location → Coarse Location*, each **Analytics**, **Not linked to you**,
+  **Not used for tracking**. Umami looks up the request's IP address to country,
+  region and city, so coarse location is collected even though the SDK never
+  reads the device's location. Umami does not store the IP itself.
 - The identifier is an app-generated UUID. Filing it under **Device ID** instead
   is also defensible; the important part is Identifiers, not linked, not tracking.
 - **With Umami Cloud**, events go to Umami's infrastructure rather than yours.
@@ -261,9 +283,10 @@ swift build
 swift test
 ```
 
-25 tests cover the wire format, the allowlist and value heuristics, batching,
-queue bounds, retry versus drop, the Cloud fallback, the anonymous identifier,
-session token reuse, and debug/release isolation.
+40 tests cover the wire format, the allowlist and value heuristics, batching,
+queue bounds, retry versus drop, the Cloud fallback, bot and non-collector
+replies, the HTTP transport (through a stub `URLProtocol`), the anonymous
+identifier, session token reuse, and debug/release isolation.
 
 ## License
 

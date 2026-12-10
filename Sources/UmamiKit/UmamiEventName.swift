@@ -3,8 +3,8 @@ import Foundation
 /// Shared event names so every app reports an identical funnel.
 ///
 /// Add app-specific events with `track("feature_used", ...)` and the same
-/// snake_case style; the names below are the ones reused across the whole app
-/// portfolio.
+/// snake_case style; the names below cover the common onboarding, paywall and
+/// purchase funnel.
 public enum UmamiEventName: String, Sendable, CaseIterable {
     case onboardingStarted = "onboarding_started"
     case onboardingStepCompleted = "onboarding_step_completed"

@@ -25,9 +25,17 @@ jobs:
       - name: Test
         run: swift test
 
-      - name: Build for iOS Simulator
+      - name: Build for Apple platforms
         run: |
-          xcodebuild -scheme UmamiKit \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath .build/ios \
-            build
+          for destination in \
+            'generic/platform=iOS Simulator' \
+            'generic/platform=tvOS Simulator' \
+            'generic/platform=visionOS Simulator' \
+            'generic/platform=watchOS Simulator'; do
+            echo "::group::$destination"
+            xcodebuild -scheme UmamiKit \
+              -destination "$destination" \
+              -derivedDataPath .build/xcode \
+              build
+            echo "::endgroup::"
+          done

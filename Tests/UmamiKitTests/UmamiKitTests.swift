@@ -73,7 +73,7 @@ func makeConfiguration(
     UmamiConfiguration(
         endpoint: URL(string: "https://analytics.example.com")!,
         websiteID: productionWebsiteID,
-        hostname: "remeli.app",
+        hostname: "myapp.example.com",
         isDebug: false,
         allowedPropertyKeys: allowedPropertyKeys,
         identifierPolicy: identifierPolicy,
@@ -121,7 +121,7 @@ struct WireFormatTests {
 
         let payload = try #require(envelope["payload"] as? [String: Any])
         #expect(payload["website"] as? String == productionWebsiteID)
-        #expect(payload["hostname"] as? String == "remeli.app")
+        #expect(payload["hostname"] as? String == "myapp.example.com")
         #expect(payload["url"] as? String == "/paywall")
         #expect(payload["name"] as? String == "paywall_viewed")
         #expect(payload["title"] as? String == "Paywall")
@@ -224,7 +224,7 @@ struct PrivacyTests {
         #expect(UmamiSanitizer.url("paywall") == nil)
         #expect(UmamiSanitizer.url("//evil.example.com") == nil)
         #expect(UmamiSanitizer.url("/paywall") == "/paywall")
-        #expect(UmamiSanitizer.url("remeli://paywall") == nil)
+        #expect(UmamiSanitizer.url("myapp://paywall") == nil)
     }
 }
 
@@ -310,7 +310,7 @@ struct QueueTests {
         let configuration = UmamiConfiguration(
             endpoint: URL(string: "https://analytics.example.com")!,
             websiteID: productionWebsiteID,
-            hostname: "remeli.app",
+            hostname: "myapp.example.com",
             isDebug: false,
             flushInterval: .seconds(60),
             maxBatchSize: 100,
@@ -565,7 +565,7 @@ struct ConfigurationTests {
             UmamiConfiguration(
                 endpoint: URL(string: "https://analytics.example.com")!,
                 websiteID: "not-a-uuid",
-                hostname: "remeli.app",
+                hostname: "myapp.example.com",
                 isDebug: false
             ) == nil
         )
@@ -574,7 +574,7 @@ struct ConfigurationTests {
             UmamiConfiguration(
                 endpoint: URL(string: "http://analytics.example.com")!,
                 websiteID: productionWebsiteID,
-                hostname: "remeli.app",
+                hostname: "myapp.example.com",
                 isDebug: false
             ) == nil
         )
@@ -583,7 +583,7 @@ struct ConfigurationTests {
             UmamiConfiguration(
                 endpoint: URL(string: "http://localhost:3000")!,
                 websiteID: productionWebsiteID,
-                hostname: "remeli.app",
+                hostname: "myapp.example.com",
                 isDebug: true
             ) != nil
         )
@@ -595,13 +595,13 @@ struct ConfigurationTests {
             "UmamiEndpointURL": "https://analytics.example.com",
             "UmamiWebsiteID": productionWebsiteID,
             "UmamiDebugWebsiteID": debugWebsiteID,
-            "UmamiHostname": "remeli.app",
+            "UmamiHostname": "myapp.example.com",
         ]
 
-        let debug = UmamiConfiguration.resolve(info: info, bundleIdentifier: "app.remeli", isDebug: true)
+        let debug = UmamiConfiguration.resolve(info: info, bundleIdentifier: "com.example.app", isDebug: true)
         #expect(debug?.websiteID == debugWebsiteID)
 
-        let release = UmamiConfiguration.resolve(info: info, bundleIdentifier: "app.remeli", isDebug: false)
+        let release = UmamiConfiguration.resolve(info: info, bundleIdentifier: "com.example.app", isDebug: false)
         #expect(release?.websiteID == productionWebsiteID)
     }
 
@@ -612,8 +612,8 @@ struct ConfigurationTests {
             "UmamiWebsiteID": productionWebsiteID,
         ]
 
-        #expect(UmamiConfiguration.resolve(info: info, bundleIdentifier: "app.remeli", isDebug: true) == nil)
-        #expect(UmamiConfiguration.resolve(info: info, bundleIdentifier: "app.remeli", isDebug: false) != nil)
+        #expect(UmamiConfiguration.resolve(info: info, bundleIdentifier: "com.example.app", isDebug: true) == nil)
+        #expect(UmamiConfiguration.resolve(info: info, bundleIdentifier: "com.example.app", isDebug: false) != nil)
     }
 
     @Test("falls back to the bundle identifier for hostname")
@@ -625,10 +625,10 @@ struct ConfigurationTests {
 
         let configuration = UmamiConfiguration.resolve(
             info: info,
-            bundleIdentifier: "app.remeli",
+            bundleIdentifier: "com.example.app",
             isDebug: false
         )
-        #expect(configuration?.hostname == "app.remeli")
+        #expect(configuration?.hostname == "com.example.app")
     }
 
     @Test("user agent looks like Safari, not CFNetwork")

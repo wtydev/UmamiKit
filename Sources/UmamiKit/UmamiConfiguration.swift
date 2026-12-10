@@ -123,10 +123,16 @@ public struct UmamiConfiguration: Sendable {
         return host == "localhost" || host == "127.0.0.1" || host == "::1"
     }
 
-    /// Posts to `/api/batch`, which is present in Umami v2 and v3 and accepts
-    /// a bare JSON array of envelopes (up to 500 per request).
+    /// Posts to `/api/batch`, present in Umami v2 and v3 and used when the
+    /// instance supports it.
     var batchURL: URL {
         endpoint.appending(path: "api/batch")
+    }
+
+    /// Posts one envelope. Always present, including on Umami Cloud, which does
+    /// not expose the batch endpoint.
+    var sendURL: URL {
+        endpoint.appending(path: "api/send")
     }
 
     var headers: [String: String] {

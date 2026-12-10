@@ -10,6 +10,14 @@ import Foundation
 /// just-recorded event. Concurrent flushes join the drain that is already
 /// running instead of starting a second one.
 final class UmamiCore: @unchecked Sendable {
+    /// Umami v2, v3 and self-hosted deployments accept `/api/batch`. Umami Cloud
+    /// does not, so the client falls back to one envelope per request through
+    /// `/api/send` the first time batch is unavailable.
+    private enum CollectionMode: Sendable {
+        case batch
+        case single
+    }
+
     private let configuration: UmamiConfiguration
     private let transport: any UmamiTransport
 
@@ -18,6 +26,7 @@ final class UmamiCore: @unchecked Sendable {
     private var flushTask: Task<Void, Never>?
     private var drainTask: Task<Bool, Never>?
     private var cacheToken: String?
+    private var collectionMode: CollectionMode = .batch
 
     init(configuration: UmamiConfiguration, transport: any UmamiTransport) {
         self.configuration = configuration
@@ -100,13 +109,12 @@ final class UmamiCore: @unchecked Sendable {
     ///   later.
     private func drainBody() async -> Bool {
         while true {
-            // Remove the batch before sending. On a transient failure it goes
-            // back to the head of the queue; that keeps "remove the first N"
-            // correct while new events are appended concurrently.
+            let mode = withLock { collectionMode }
             let batch = takeBatch()
+
             guard !batch.isEmpty else { return true }
 
-            guard let request = makeRequest(for: batch) else {
+            guard let request = makeRequest(for: batch, mode: mode) else {
                 // Encoding failure means this batch can never succeed.
                 continue
             }
@@ -117,27 +125,57 @@ final class UmamiCore: @unchecked Sendable {
                 if let token = response.cacheToken {
                     withLock { cacheToken = token }
                 }
-            } catch {
-                let transportError = error as? UmamiTransportError
 
-                // A 4xx means Umami rejected the payload itself. Retrying the
-                // same bytes will be rejected the same way, so drop the batch
-                // instead of blocking the queue forever.
-                if case .http(let status)? = transportError, (400..<500).contains(status) {
+                if response.isCollectionReply {
                     continue
                 }
 
-                // Transient (offline, 5xx, timeout): keep the batch for the
-                // next event or the next explicit flush.
+                // A 2xx that is not a collector: an HTML app shell, a login
+                // page, a proxy. Replay what was taken through /api/send.
+                if mode == .batch {
+                    withLock { collectionMode = .single }
+                    restore(batch)
+                    continue
+                }
+
+                // Already sending one at a time and the endpoint still does not
+                // answer like Umami. It is not a collector; drop instead of
+                // retrying forever.
+                continue
+            } catch {
+                let transportError = error as? UmamiTransportError
+
+                if case .http(let status)? = transportError {
+                    if mode == .batch, status == 404 || status == 405 {
+                        withLock { collectionMode = .single }
+                        restore(batch)
+                        continue
+                    }
+
+                    if (400..<500).contains(status), !Self.isRetryable(status) {
+                        // Umami rejected the payload itself. Retrying the same
+                        // bytes would be rejected identically.
+                        continue
+                    }
+                }
+
+                // Transient (offline, 5xx, timeout, rate limit): keep the batch
+                // for the next event or the next explicit flush.
                 restore(batch)
                 return false
             }
         }
     }
 
+    private static func isRetryable(_ status: Int) -> Bool {
+        // 408 timeout, 425 too early, 429 rate limited.
+        status == 408 || status == 425 || status == 429
+    }
+
     private func takeBatch() -> [UmamiEnvelope] {
         withLock {
-            let count = min(configuration.maxBatchSize, queue.count)
+            let limit = collectionMode == .single ? 1 : configuration.maxBatchSize
+            let count = min(limit, queue.count)
             guard count > 0 else { return [] }
 
             let batch = Array(queue.prefix(count))
@@ -158,21 +196,30 @@ final class UmamiCore: @unchecked Sendable {
         }
     }
 
-    private func makeRequest(for batch: [UmamiEnvelope]) -> UmamiRequest? {
-        guard let body = try? JSONEncoder().encode(batch) else { return nil }
+    private func makeRequest(for batch: [UmamiEnvelope], mode: CollectionMode) -> UmamiRequest? {
+        let body: Data?
+
+        switch mode {
+        case .batch:
+            body = try? JSONEncoder().encode(batch)
+        case .single:
+            guard let envelope = batch.first else { return nil }
+            body = try? JSONEncoder().encode(envelope)
+        }
+
+        guard let body else { return nil }
 
         var headers = configuration.headers
 
         // Umami hands back a signed session token. Keeping it in memory (never
         // on disk) gives one stable session per app run, even when the device
         // changes network mid-funnel.
-        let token = withLock { cacheToken }
-        if let token {
+        if let token = withLock({ cacheToken }) {
             headers["x-umami-cache"] = token
         }
 
         return UmamiRequest(
-            url: configuration.batchURL,
+            url: mode == .batch ? configuration.batchURL : configuration.sendURL,
             headers: headers,
             body: body
         )

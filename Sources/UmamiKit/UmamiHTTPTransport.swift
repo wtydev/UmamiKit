@@ -56,34 +56,14 @@ public struct UmamiHTTPTransport: UmamiTransport {
             throw UmamiTransportError.http(status: http.statusCode)
         }
 
-        return UmamiResponse(cacheToken: UmamiBatchReply.decodeCacheToken(from: data))
-    }
-}
+        // Umami always answers collection with a JSON object: `{cache, ...}` for
+        // /api/send and `{size, processed, cache}` for /api/batch. Anything else
+        // is a page, not a collector.
+        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
 
-/// Umami answers a batch with `{size, processed, errors, cache}`. Only `cache`
-/// is useful here, and a missing or unparsable body is not an error: the events
-/// were still accepted.
-private enum UmamiBatchReply: Decodable {
-    case reply(cache: String?)
-
-    private enum CodingKeys: String, CodingKey {
-        case cache
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self = .reply(cache: try container.decodeIfPresent(String.self, forKey: .cache))
-    }
-
-    static func decodeCacheToken(from data: Data) -> String? {
-        guard let reply = try? JSONDecoder().decode(UmamiBatchReply.self, from: data) else {
-            return nil
-        }
-
-        if case .reply(let cache) = reply {
-            return cache
-        }
-
-        return nil
+        return UmamiResponse(
+            cacheToken: object?["cache"] as? String,
+            isCollectionReply: object != nil
+        )
     }
 }

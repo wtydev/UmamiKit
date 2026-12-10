@@ -68,13 +68,19 @@ public struct UmamiRequest: Sendable {
     }
 }
 
-/// What the transport got back. Only the session cache token matters: it lets
-/// Umami keep one session across networks and IP changes for the run of the app.
+/// What the transport got back.
+///
+/// Only two things matter: the session cache token, and whether the endpoint
+/// actually answered like a Umami collector. A 200 that is an HTML page (a
+/// login screen, a proxy, or Umami Cloud's app shell on an unknown path) is not
+/// a successful collection and must not swallow events.
 public struct UmamiResponse: Sendable {
     public let cacheToken: String?
+    public let isCollectionReply: Bool
 
-    public init(cacheToken: String? = nil) {
+    public init(cacheToken: String? = nil, isCollectionReply: Bool = true) {
         self.cacheToken = cacheToken
+        self.isCollectionReply = isCollectionReply
     }
 }
 

@@ -16,11 +16,11 @@ enum Outcome: Sendable {
 actor RecordingTransport: UmamiTransport {
     private(set) var requests: [UmamiRequest] = []
     private var outcomes: [Outcome]
-    private var cacheTokens: [String?]
+    private var responses: [UmamiResponse]
 
-    init(outcomes: [Outcome] = [], cacheTokens: [String?] = []) {
+    init(outcomes: [Outcome] = [], responses: [UmamiResponse] = []) {
         self.outcomes = outcomes
-        self.cacheTokens = cacheTokens
+        self.responses = responses
     }
 
     func send(_ request: UmamiRequest) async throws -> UmamiResponse {
@@ -37,8 +37,7 @@ actor RecordingTransport: UmamiTransport {
             }
         }
 
-        let token = cacheTokens.isEmpty ? nil : cacheTokens.removeFirst()
-        return UmamiResponse(cacheToken: token)
+        return responses.isEmpty ? UmamiResponse() : responses.removeFirst()
     }
 
     var requestCount: Int {
@@ -52,6 +51,16 @@ actor RecordingTransport: UmamiTransport {
     var batchSizes: [Int] {
         bodies.compactMap { body in
             (try? JSONSerialization.jsonObject(with: body) as? [[String: Any]])?.count
+        }
+    }
+
+    /// Works for both `/api/batch` arrays and `/api/send` single envelopes.
+    var envelopeCounts: [Int] {
+        bodies.map { body in
+            let object = try? JSONSerialization.jsonObject(with: body)
+            if let array = object as? [[String: Any]] { return array.count }
+            if object is [String: Any] { return 1 }
+            return 0
         }
     }
 }
@@ -455,7 +464,10 @@ struct IdentityTests {
 
     @Test("reuses the session cache token on later batches")
     func cacheToken() async throws {
-        let transport = RecordingTransport(cacheTokens: ["tok-1", nil])
+        let transport = RecordingTransport(responses: [
+            UmamiResponse(cacheToken: "tok-1"),
+            UmamiResponse(),
+        ])
         let client = UmamiClient(
             configuration: makeConfiguration(maxBatchSize: 100),
             transport: transport
@@ -473,9 +485,50 @@ struct IdentityTests {
         #expect(requests[1].headers["x-umami-cache"] == "tok-1")
     }
 
-    @Test("a decode failure in the reply never drops the events")
-    func badReplyBody() async throws {
-        let transport = RecordingTransport(cacheTokens: [nil])
+    @Test("falls back to /api/send when the instance has no batch endpoint")
+    func singleEnvelopeFallback() async throws {
+        // Umami Cloud answers /api/batch with an HTML page and a 200.
+        let transport = RecordingTransport(responses: [
+            UmamiResponse(isCollectionReply: false),
+        ])
+        let client = UmamiClient(
+            configuration: makeConfiguration(maxBatchSize: 100),
+            transport: transport
+        )
+
+        client.track("onboarding_started", url: "/onboarding")
+        client.track("onboarding_completed", url: "/onboarding")
+        await client.flush()
+
+        let requests = await transport.requests
+        #expect(requests.count == 3)
+        #expect(requests[0].url.absoluteString.hasSuffix("/api/batch"))
+        #expect(requests[1].url.absoluteString.hasSuffix("/api/send"))
+        #expect(requests[2].url.absoluteString.hasSuffix("/api/send"))
+        #expect(await transport.envelopeCounts == [2, 1, 1])
+        #expect(await client.pendingEventCount() == 0)
+    }
+
+    @Test("falls back to /api/send on a 404 from batch")
+    func fallbackOnMissingBatch() async throws {
+        let transport = RecordingTransport(outcomes: [.failure(status: 404)])
+        let client = UmamiClient(
+            configuration: makeConfiguration(maxBatchSize: 100),
+            transport: transport
+        )
+
+        client.track("feature_used", url: "/gifts")
+        await client.flush()
+
+        let requests = await transport.requests
+        #expect(requests.count == 2)
+        #expect(requests[1].url.absoluteString.hasSuffix("/api/send"))
+        #expect(await client.pendingEventCount() == 0)
+    }
+
+    @Test("rate limits are retried, not dropped")
+    func retriesRateLimit() async throws {
+        let transport = RecordingTransport(outcomes: [.failure(status: 429), .success])
         let client = UmamiClient(
             configuration: makeConfiguration(maxBatchSize: 100),
             transport: transport
@@ -483,7 +536,9 @@ struct IdentityTests {
 
         client.track("paywall_viewed", url: "/paywall")
         await client.flush()
+        #expect(await client.pendingEventCount() == 1)
 
+        await client.flush()
         #expect(await client.pendingEventCount() == 0)
     }
 }
